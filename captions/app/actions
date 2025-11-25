@@ -1,0 +1,11 @@
+
+
+
+export async function transcribeVid(prevState, formData) {
+  const vid = formData.get('vid')
+  
+
+  console.log(vid);
+    return { message: 'Failed to create post' }
+  
+}
