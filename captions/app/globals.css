@@ -1,3 +1,10 @@
 @import "tailwindcss";
 
 
+button {
+    
+  border-radius: 5px; /* Or a percentage, e.g., 50% */
+  padding: 5px;
+}
+
+

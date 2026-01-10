@@ -1,20 +1,27 @@
-import fs from "fs"
-import OpenAI from "openai";
+
+import OpenAI, {toFile} from "openai";
+
+
 
 export async function POST(req) {
   const formData = await req.formData();
   const file = formData.get("vid");
+  console.log("File size:", file.size);
+  if (file.size >= 10485760){
+    return new Response("file too large")
+  }
   const openai = new OpenAI({
-  apiKey: "API_KEY"
+  apiKey: process.env.API_KEY
 }
 
   );
   
   const transcription = await openai.audio.transcriptions.create({
-    file: fs.createReadStream("app/travis.mp3"),
-    model: "gpt-4o-transcribe",
+      file: await toFile(file, 'File.ogg'),
+      filename: file.name,
+      model: "whisper-1",
+      response_format: "vtt"
   });
   
-  console.log(transcription.text);
-  return Response.json({ file })
+  return new Response(transcription)
 }
