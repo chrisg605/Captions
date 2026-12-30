@@ -1,0 +1,454 @@
+diff --git a/captions/.gitignore b/captions/.gitignore
+index 54decfe..fa041c7 100644
+--- a/captions/.gitignore
++++ b/captions/.gitignore
+@@ -32,6 +32,9 @@ yarn-error.log*
+ 
+ 
+ 
++# uploaded reference ads
++/data/
++
+ # vercel
+ .vercel
+ 
+diff --git a/captions/app/analyze/page.jsx b/captions/app/analyze/page.jsx
+new file mode 100644
+index 0000000..2eed182
+--- /dev/null
++++ b/captions/app/analyze/page.jsx
+@@ -0,0 +1,90 @@
++"use client"
++
++import { Fragment, useActionState, useState } from "react";
++import Loading from "../loading";
++import { MAX_AD_BYTES, MAX_AD_SECONDS } from "@/lib/analysis/limits.mjs";
++
++const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
++
++async function uploadAd(previous, formData) {
++  const video = formData.get("video");
++  if (!video?.size) return { error: "Choose an MP4 file first." };
++  if (video.type !== "video/mp4" && !video.name.toLowerCase().endsWith(".mp4")) {
++    return { error: "Only MP4 videos are supported. Export your ad as .mp4 and try again." };
++  }
++  if (video.size > MAX_AD_BYTES) {
++    return { error: `That file is ${mb(video.size)}. The limit is ${MAX_AD_BYTES / 1024 / 1024} MB.` };
++  }
++
++  try {
++    const res = await fetch("/api/ads", { method: "POST", body: formData });
++    // an error page from a proxy or host won't be JSON
++    const body = await res.json().catch(() => ({}));
++    if (!res.ok || !body.id) return { error: body.error || `Upload failed (status ${res.status}).` };
++    return { ad: body };
++  } catch {
++    return { error: "Couldn't reach the server. Check that it's running and try again." };
++  }
++}
++
++function Preview({ ad }) {
++  const [canPlay, setCanPlay] = useState(true);
++  const details = [
++    ["Duration", `${ad.durationSec.toFixed(1)} s`],
++    ["Resolution", `${ad.width} × ${ad.height}`],
++    ["Frame rate", `${+ad.frameRate.toFixed(2)} fps`],
++    ["File size", mb(ad.sizeBytes)],
++    ["Video codec", ad.codec],
++    ["Audio", ad.hasAudio ? "Yes" : "None"],
++  ];
++
++  return (
++    <section className="m-3 flex flex-col items-center gap-3">
++      <video
++        src={`/api/ads/${ad.id}/video`}
++        className="max-h-[60vh] max-w-full"
++        controls
++        preload="metadata"
++        onError={() => setCanPlay(false)}
++        onLoadedMetadata={(e) => e.currentTarget.videoWidth === 0 && setCanPlay(false)}
++      />
++      {!canPlay && <p role="alert">Your browser couldn't play this video (codec: {ad.codec}). The upload itself worked.</p>}
++      <dl className="grid grid-cols-2 gap-x-6">
++        {details.map(([label, value]) => (
++          <Fragment key={label}>
++            <dt className="font-semibold">{label}</dt>
++            <dd>{value}</dd>
++          </Fragment>
++        ))}
++      </dl>
++    </section>
++  );
++}
++
++export default function Analyze() {
++  const [fileName, setFileName] = useState("");
++  const [state, formAction, pending] = useActionState(uploadAd, {});
++
++  return (
++    <>
++      <h1 className="m-3 text-red-500 text-lg">CaptionX</h1>
++      <p className="m-3">Upload a reference ad: MP4, up to {MAX_AD_BYTES / 1024 / 1024} MB and {MAX_AD_SECONDS} seconds.</p>
++      <p className="m-3"><a href="/" className="underline">Back to captions</a></p>
++      <form action={formAction} className="my-[3vh] mx-[4vw] p-6 bg-zinc-200 flex flex-col items-center gap-3">
++        <input
++          type="file"
++          name="video"
++          accept="video/mp4,.mp4"
++          aria-label="Reference ad"
++          onChange={(e) => setFileName(e.target.files[0]?.name || "")}
++        />
++        <button type="submit" disabled={pending} className="text-white bg-red-500 ring-1 ring-black disabled:opacity-50">
++          Upload ad
++        </button>
++      </form>
++      {pending && <Loading fileName={fileName} message="Uploading and reading video" />}
++      {!pending && state.error && <p role="alert" className="m-3 text-center text-red-600">{state.error}</p>}
++      {!pending && state.ad && <Preview key={state.ad.id} ad={state.ad} />}
++    </>
++  );
++}
+diff --git a/captions/app/api/ads/[id]/video/route.js b/captions/app/api/ads/[id]/video/route.js
+new file mode 100644
+index 0000000..bd0646c
+--- /dev/null
++++ b/captions/app/api/ads/[id]/video/route.js
+@@ -0,0 +1,33 @@
++import { createReadStream } from "node:fs";
++import { stat } from "node:fs/promises";
++import { isAdId, sourcePath } from "@/lib/analysis/job.mjs";
++
++// serves a stored ad with Range support, which the video player needs for seeking
++export async function GET(request, { params }) {
++  const { id } = await params;
++  const info = isAdId(id) ? await stat(sourcePath(id)).catch(() => null) : null;
++  if (!info) return new Response("Not found", { status: 404 });
++
++  const headers = { "Content-Type": "video/mp4", "Accept-Ranges": "bytes" };
++  let start = 0;
++  let end = info.size - 1;
++  let status = 200;
++
++  const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get("range") || "");
++  if (range && (range[1] || range[2])) {
++    if (range[1]) {
++      start = Number(range[1]);
++      if (range[2]) end = Math.min(Number(range[2]), end);
++    } else {
++      start = Math.max(info.size - Number(range[2]), 0); // "bytes=-500" means the last 500
++    }
++    if (start > end) {
++      return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${info.size}` } });
++    }
++    status = 206;
++    headers["Content-Range"] = `bytes ${start}-${end}/${info.size}`;
++  }
++
++  headers["Content-Length"] = String(end - start + 1);
++  return new Response(ReadableStream.from(createReadStream(sourcePath(id), { start, end })), { status, headers });
++}
+diff --git a/captions/app/api/ads/route.js b/captions/app/api/ads/route.js
+new file mode 100644
+index 0000000..7aec57c
+--- /dev/null
++++ b/captions/app/api/ads/route.js
+@@ -0,0 +1,31 @@
++import { createAd } from "@/lib/analysis/job.mjs";
++import { MAX_AD_BYTES } from "@/lib/analysis/limits.mjs";
++import { UploadError } from "@/lib/analysis/probe.mjs";
++
++const fail = (error, status) => Response.json({ error }, { status });
++const tooBig = () => fail(`Reference ads can be up to ${MAX_AD_BYTES / 1024 / 1024} MB.`, 413);
++
++export async function POST(request) {
++  // turn away huge bodies before reading them into memory (the extra 1 MB allows for form overhead)
++  if (Number(request.headers.get("content-length")) > MAX_AD_BYTES + 1024 * 1024) return tooBig();
++
++  let file;
++  try {
++    file = (await request.formData()).get("video");
++  } catch {
++    return fail("The upload didn't arrive in one piece. Please try again.", 400);
++  }
++  if (!(file instanceof File) || file.size === 0) return fail("Choose a video file to upload.", 400);
++  if (file.size > MAX_AD_BYTES) return tooBig();
++  if (file.type !== "video/mp4" && !file.name.toLowerCase().endsWith(".mp4")) {
++    return fail("Only MP4 videos are supported.", 415);
++  }
++
++  try {
++    return Response.json(await createAd(file), { status: 201 });
++  } catch (err) {
++    if (err instanceof UploadError) return fail(err.message, err.status);
++    console.error("Ad upload failed:", err);
++    return fail("Something went wrong while processing the video.", 500);
++  }
++}
+diff --git a/captions/app/loading.jsx b/captions/app/loading.jsx
+index 0fa9564..86d18b4 100644
+--- a/captions/app/loading.jsx
++++ b/captions/app/loading.jsx
+@@ -27,14 +27,14 @@ function Spinner({ size = 24 }) {
+   );
+ }
+ 
+-export default function Loading({fileName}) {
++export default function Loading({fileName, message = "Transcribing in Progress"}) {
+     return <>
+     <div className="flex flex-col min-w-2/5 absolute top-1/4 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2 bg-white rounded-md p-4 space-y-4"> 
+         <div className="flex min-w-full">
+             <h1>{fileName}</h1>
+             <Spinner />
+         </div>
+-        <h1 className="mx-auto">Transcribing in Progress</h1>
++        <h1 className="mx-auto">{message}</h1>
+         
+     </div>
+     </>
+diff --git a/captions/app/page.jsx b/captions/app/page.jsx
+index 61fdbee..8e3ee76 100644
+--- a/captions/app/page.jsx
++++ b/captions/app/page.jsx
+@@ -43,6 +43,7 @@ export default function Home() {
+     <>
+       <h1 className="m-3 text-red-500 text-lg">CaptionX</h1>
+       <p className="m-3">Let us generate captions for you instantly! (Up to 10MB files)</p>
++      <p className="m-3"><a href="/analyze" className="underline">Upload a reference ad</a></p>
+       <form action={formAction} className="my-[3vh] mx-[4vw] bg-zinc-200 flex flex-col items-center">
+         <h1>Upload File</h1>
+         <div>
+diff --git a/captions/lib/analysis/job.mjs b/captions/lib/analysis/job.mjs
+new file mode 100644
+index 0000000..9339cb9
+--- /dev/null
++++ b/captions/lib/analysis/job.mjs
+@@ -0,0 +1,30 @@
++import { randomUUID } from "node:crypto";
++import { mkdir, rm, writeFile } from "node:fs/promises";
++import path from "node:path";
++import { probeVideo } from "./probe.mjs";
++
++const adDir = (id) => path.join(process.env.DATA_DIR || "data", "ads", id);
++
++export const isAdId = (id) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
++export const sourcePath = (id) => path.join(adDir(id), "source.mp4");
++
++// stores the upload under a new id (never the user's filename) and removes it if it isn't usable
++export async function createAd(file) {
++  const id = randomUUID();
++  await mkdir(adDir(id), { recursive: true });
++  try {
++    await writeFile(sourcePath(id), file.stream());
++    const ad = {
++      id,
++      name: file.name,
++      sizeBytes: file.size,
++      uploadedAt: new Date().toISOString(),
++      ...(await probeVideo(sourcePath(id))),
++    };
++    await writeFile(path.join(adDir(id), "meta.json"), JSON.stringify(ad, null, 2));
++    return ad;
++  } catch (err) {
++    await rm(adDir(id), { recursive: true, force: true });
++    throw err;
++  }
++}
+diff --git a/captions/lib/analysis/limits.mjs b/captions/lib/analysis/limits.mjs
+new file mode 100644
+index 0000000..b4a2d1a
+--- /dev/null
++++ b/captions/lib/analysis/limits.mjs
+@@ -0,0 +1,3 @@
++// shared by the upload page and the server
++export const MAX_AD_BYTES = 100 * 1024 * 1024;
++export const MAX_AD_SECONDS = 90;
+diff --git a/captions/lib/analysis/probe.mjs b/captions/lib/analysis/probe.mjs
+new file mode 100644
+index 0000000..0ee6206
+--- /dev/null
++++ b/captions/lib/analysis/probe.mjs
+@@ -0,0 +1,100 @@
++import { execFile } from "node:child_process";
++import { open } from "node:fs/promises";
++import { promisify } from "node:util";
++import { MAX_AD_SECONDS } from "./limits.mjs";
++
++const run = promisify(execFile);
++
++// an error whose message is safe to show the user
++export class UploadError extends Error {
++  constructor(message, status) {
++    super(message);
++    this.status = status;
++  }
++}
++
++// walks the top-level MP4 boxes, to catch other file types and files that were cut off
++// (ffprobe alone accepts a cut-off file if its index happens to sit at the front)
++async function checkBoxes(path) {
++  const notMp4 = () => new UploadError("That file isn't an MP4 video.", 415);
++  const damaged = () => new UploadError("Couldn't read that video. The file may be damaged or incomplete.", 422);
++
++  const file = await open(path);
++  try {
++    const { size } = await file.stat();
++    const head = Buffer.alloc(16);
++    const seen = new Set();
++    for (let offset = 0; offset + 8 <= size; ) {
++      head.fill(0);
++      await file.read(head, 0, 16, offset);
++      const type = head.toString("latin1", 4, 8);
++      // "qt  " marks a QuickTime .mov
++      if (offset === 0 && (type !== "ftyp" || head.toString("latin1", 8, 12) === "qt  ")) throw notMp4();
++
++      let length = head.readUInt32BE(0);
++      if (length === 1) length = Number(head.readBigUInt64BE(8)); // big boxes use a 64-bit size
++      if (length === 0) length = size - offset; // runs to the end of the file
++      if (length < 8 || offset + length > size) {
++        if (["moov", "mdat", "moof"].includes(type)) throw damaged();
++        break; // stray bytes after the video don't matter
++      }
++      seen.add(type);
++      offset += length;
++    }
++    if (!seen.has("ftyp")) throw notMp4();
++    if (!seen.has("moov")) throw damaged();
++  } finally {
++    await file.close();
++  }
++}
++
++function parseRate(text) {
++  const [frames, seconds = 1] = String(text).split("/").map(Number);
++  const rate = frames / seconds;
++  return rate > 0 && Number.isFinite(rate) ? rate : null;
++}
++
++export async function probeVideo(path) {
++  await checkBoxes(path);
++
++  let data;
++  try {
++    // forcing the MP4 reader and local files only stops a disguised file from making ffprobe fetch URLs
++    const { stdout } = await run(
++      process.env.FFPROBE_PATH || "ffprobe",
++      ["-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-print_format", "json", "-show_format", "-show_streams", path],
++      { timeout: 30_000 },
++    );
++    data = JSON.parse(stdout);
++  } catch (err) {
++    if (err.code === "ENOENT") {
++      throw new UploadError("The server can't read videos yet: install FFmpeg, or set FFPROBE_PATH to ffprobe.", 500);
++    }
++    throw new UploadError("Couldn't read that video. The file may be damaged or incomplete.", 422);
++  }
++
++  const video = data.streams.find((s) => s.codec_type === "video" && !s.disposition?.attached_pic);
++  if (!video) throw new UploadError("That MP4 has no video track.", 422);
++
++  const duration = Number(data.format.duration);
++  const frameRate = parseRate(video.avg_frame_rate) ?? parseRate(video.r_frame_rate);
++  if (!(duration > 0) || !video.width || !video.height || !frameRate) {
++    throw new UploadError("Couldn't read that video's length, size or frame rate.", 422);
++  }
++  if (duration > MAX_AD_SECONDS) {
++    throw new UploadError(`Reference ads can be up to ${MAX_AD_SECONDS} seconds. This one is ${duration.toFixed(1)}.`, 422);
++  }
++
++  // phones often store video sideways with a rotation flag, so report the size you actually see
++  const rotation = video.side_data_list?.find((d) => d.rotation !== undefined)?.rotation ?? video.tags?.rotate ?? 0;
++  const sideways = Math.abs(Number(rotation)) % 180 === 90;
++
++  return {
++    durationSec: Math.round(duration * 1000) / 1000,
++    width: sideways ? video.height : video.width,
++    height: sideways ? video.width : video.height,
++    frameRate: Math.round(frameRate * 1000) / 1000,
++    codec: video.codec_name,
++    hasAudio: data.streams.some((s) => s.codec_type === "audio"),
++  };
++}
+diff --git a/captions/package.json b/captions/package.json
+index b645156..c1861a3 100644
+--- a/captions/package.json
++++ b/captions/package.json
+@@ -6,7 +6,8 @@
+     "dev": "next dev",
+     "build": "next build",
+     "start": "next start",
+-    "lint": "next lint"
++    "lint": "next lint",
++    "test": "node --test \"tests/**/*.test.mjs\""
+   },
+   "dependencies": {
+     "fs": "^0.0.1-security",
+diff --git a/captions/tests/upload.test.mjs b/captions/tests/upload.test.mjs
+new file mode 100644
+index 0000000..facaac0
+--- /dev/null
++++ b/captions/tests/upload.test.mjs
+@@ -0,0 +1,64 @@
++import test, { after } from "node:test";
++import assert from "node:assert/strict";
++import { execFileSync } from "node:child_process";
++import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
++import { tmpdir } from "node:os";
++import path from "node:path";
++import { createAd, sourcePath } from "../lib/analysis/job.mjs";
++
++const tmp = mkdtempSync(path.join(tmpdir(), "captionx-"));
++process.env.DATA_DIR = path.join(tmp, "data");
++after(() => rmSync(tmp, { recursive: true, force: true }));
++
++// builds a small test video with ffmpeg and returns it the way an upload would arrive
++function clip(name, ...args) {
++  const out = path.join(tmp, name);
++  execFileSync("ffmpeg", ["-v", "error", "-y", ...args, out]);
++  return new File([readFileSync(out)], name, { type: "video/mp4" });
++}
++const picture = (size, rate, seconds) => ["-f", "lavfi", "-i", `testsrc2=size=${size}:rate=${rate}:duration=${seconds}`];
++const tone = (seconds) => ["-f", "lavfi", "-i", `sine=duration=${seconds}`];
++const h264 = ["-c:v", "libx264", "-pix_fmt", "yuv420p"];
++const stored = () => readdirSync(path.join(tmp, "data", "ads"));
++
++test("reads duration, resolution and frame rate", async () => {
++  const ad = await createAd(clip("ok.mp4", ...picture("360x640", 30, 2), ...tone(2), ...h264, "-c:a", "aac", "-shortest"));
++  assert.deepEqual([ad.width, ad.height, ad.frameRate, ad.codec, ad.hasAudio], [360, 640, 30, "h264", true]);
++  assert.ok(Math.abs(ad.durationSec - 2) < 0.1);
++  assert.ok(existsSync(sourcePath(ad.id)));
++});
++
++test("handles fractional frame rates and silent video", async () => {
++  const ad = await createAd(clip("ntsc.mp4", ...picture("320x240", "30000/1001", 2), ...h264));
++  assert.equal(ad.frameRate, 29.97);
++  assert.equal(ad.hasAudio, false);
++});
++
++test("swaps width and height for rotated phone video", async () => {
++  clip("wide.mp4", ...picture("640x360", 30, 1), ...h264);
++  const ad = await createAd(clip("turned.mp4", "-display_rotation", "90", "-i", path.join(tmp, "wide.mp4"), "-c", "copy"));
++  assert.deepEqual([ad.width, ad.height], [360, 640]);
++});
++
++const rejected = [
++  ["a text file renamed .mp4", () => new File(["#EXTM3U\nhttp://example.com/a.ts\n"], "x.mp4"), 415, /isn't an MP4/],
++  ["an audio-only MP4", () => clip("audio.mp4", ...tone(1), "-c:a", "aac"), 422, /no video/],
++  ["a video over the time limit", () => clip("long.mp4", ...picture("64x64", 5, 91), ...h264), 422, /up to 90 seconds/],
++  ["a QuickTime .mov renamed .mp4", () => clip("phone.mov", ...picture("360x640", 30, 1), ...h264), 415, /isn't an MP4/],
++  ["a truncated MP4", () => new File([clip("whole.mp4", ...picture("360x640", 30, 2), ...h264).slice(0, 2000)], "cut.mp4"), 422, /damaged/],
++];
++
++test("accepts fragmented MP4 and stray bytes after the video", async () => {
++  const fragmented = clip("frag.mp4", ...picture("360x640", 30, 2), ...h264, "-movflags", "+frag_keyframe+empty_moov");
++  assert.equal((await createAd(fragmented)).width, 360);
++  const padded = new File([clip("pad.mp4", ...picture("360x640", 30, 1), ...h264), "junk junk junk"], "pad.mp4");
++  assert.equal((await createAd(padded)).width, 360);
++});
++
++for (const [what, make, status, message] of rejected) {
++  test(`rejects ${what} and keeps nothing`, async () => {
++    const before = stored().length;
++    await assert.rejects(createAd(make()), (err) => err.status === status && message.test(err.message));
++    assert.equal(stored().length, before);
++  });
++}
