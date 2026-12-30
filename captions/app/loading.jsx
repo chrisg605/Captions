@@ -27,14 +27,14 @@ function Spinner({ size = 24 }) {
   );
 }
 
-export default function Loading({fileName}) {
+export default function Loading({fileName, message = "Transcribing in Progress"}) {
     return <>
     <div className="flex flex-col min-w-2/5 absolute top-1/4 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2 bg-white rounded-md p-4 space-y-4"> 
         <div className="flex min-w-full">
             <h1>{fileName}</h1>
             <Spinner />
         </div>
-        <h1 className="mx-auto">Transcribing in Progress</h1>
+        <h1 className="mx-auto">{message}</h1>
         
     </div>
     </>

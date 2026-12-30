@@ -44,6 +44,7 @@ export default function Home() {
     <>
       <h1 className="m-3 text-red-500 text-lg">CaptionX</h1>
       <p className="m-3">Let us generate captions for you instantly! (Up to 10MB files)</p>
+      <p className="m-3"><a href="/analyze" className="underline">Upload a reference ad</a></p>
       <form action={formAction} className="my-[3vh] mx-[4vw] bg-zinc-200 flex flex-col items-center">
         <h1>Upload File</h1>
         <div>
