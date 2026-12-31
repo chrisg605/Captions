@@ -1,10 +1,11 @@
 "use client"
 
-import { Fragment, useActionState, useState } from "react";
+import { Fragment, useActionState, useRef, useState } from "react";
 import Loading from "../loading";
-import { MAX_AD_BYTES, MAX_AD_SECONDS } from "@/lib/analysis/limits.mjs";
+import Transcript, { useTranscript } from "./Transcript";
 
-const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+const fileSize = (bytes) =>
+  bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
 
 async function uploadAd(previous, formData) {
   const video = formData.get("video");
@@ -12,12 +13,14 @@ async function uploadAd(previous, formData) {
   if (video.type !== "video/mp4" && !video.name.toLowerCase().endsWith(".mp4")) {
     return { error: "Only MP4 videos are supported. Export your ad as .mp4 and try again." };
   }
-  if (video.size > MAX_AD_BYTES) {
-    return { error: `That file is ${mb(video.size)}. The limit is ${MAX_AD_BYTES / 1024 / 1024} MB.` };
-  }
 
   try {
-    const res = await fetch("/api/ads", { method: "POST", body: formData });
+    // the file is sent as-is (no form wrapper) so the server can stream it to disk, whatever its size
+    const res = await fetch("/api/ads", {
+      method: "POST",
+      body: video,
+      headers: { "content-type": "video/mp4", "x-file-name": encodeURIComponent(video.name) },
+    });
     // an error page from a proxy or host won't be JSON
     const body = await res.json().catch(() => ({}));
     if (!res.ok || !body.id) return { error: body.error || `Upload failed (status ${res.status}).` };
@@ -29,11 +32,13 @@ async function uploadAd(previous, formData) {
 
 function Preview({ ad }) {
   const [canPlay, setCanPlay] = useState(true);
+  const [transcript, retry] = useTranscript(ad.id);
+  const video = useRef(null);
   const details = [
-    ["Duration", `${ad.durationSec.toFixed(1)} s`],
+    ["Duration", ad.durationSec < 60 ? `${ad.durationSec.toFixed(1)} s` : `${Math.floor(ad.durationSec / 60)} min ${Math.round(ad.durationSec % 60)} s`],
     ["Resolution", `${ad.width} × ${ad.height}`],
     ["Frame rate", `${+ad.frameRate.toFixed(2)} fps`],
-    ["File size", mb(ad.sizeBytes)],
+    ["File size", fileSize(ad.sizeBytes)],
     ["Video codec", ad.codec],
     ["Audio", ad.hasAudio ? "Yes" : "None"],
   ];
@@ -41,13 +46,18 @@ function Preview({ ad }) {
   return (
     <section className="m-3 flex flex-col items-center gap-3">
       <video
+        ref={video}
         src={`/api/ads/${ad.id}/video`}
         className="max-h-[60vh] max-w-full"
         controls
         preload="metadata"
         onError={() => setCanPlay(false)}
         onLoadedMetadata={(e) => e.currentTarget.videoWidth === 0 && setCanPlay(false)}
-      />
+      >
+        {transcript.segments?.length > 0 && (
+          <track default kind="subtitles" label="Transcript" srcLang={transcript.language || "en"} src={`/api/ads/${ad.id}/transcript?format=vtt`} />
+        )}
+      </video>
       {!canPlay && <p role="alert">Your browser couldn't play this video (codec: {ad.codec}). The upload itself worked.</p>}
       <dl className="grid grid-cols-2 gap-x-6">
         {details.map(([label, value]) => (
@@ -57,6 +67,7 @@ function Preview({ ad }) {
           </Fragment>
         ))}
       </dl>
+      <Transcript adId={ad.id} transcript={transcript} onRetry={retry} onSeek={(time) => (video.current.currentTime = time)} />
     </section>
   );
 }
@@ -68,7 +79,7 @@ export default function Analyze() {
   return (
     <>
       <h1 className="m-3 text-red-500 text-lg">CaptionX</h1>
-      <p className="m-3">Upload a reference ad: MP4, up to {MAX_AD_BYTES / 1024 / 1024} MB and {MAX_AD_SECONDS} seconds.</p>
+      <p className="m-3">Upload a reference ad as an MP4. It's transcribed automatically.</p>
       <p className="m-3"><a href="/" className="underline">Back to captions</a></p>
       <form action={formAction} className="my-[3vh] mx-[4vw] p-6 bg-zinc-200 flex flex-col items-center gap-3">
         <input

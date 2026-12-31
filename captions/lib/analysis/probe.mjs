@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process";
 import { open } from "node:fs/promises";
 import { promisify } from "node:util";
-import { MAX_AD_SECONDS } from "./limits.mjs";
 
 const run = promisify(execFile);
 
@@ -63,7 +62,7 @@ export async function probeVideo(path) {
     const { stdout } = await run(
       process.env.FFPROBE_PATH || "ffprobe",
       ["-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-print_format", "json", "-show_format", "-show_streams", path],
-      { timeout: 30_000 },
+      { timeout: 60_000 },
     );
     data = JSON.parse(stdout);
   } catch (err) {
@@ -80,9 +79,6 @@ export async function probeVideo(path) {
   const frameRate = parseRate(video.avg_frame_rate) ?? parseRate(video.r_frame_rate);
   if (!(duration > 0) || !video.width || !video.height || !frameRate) {
     throw new UploadError("Couldn't read that video's length, size or frame rate.", 422);
-  }
-  if (duration > MAX_AD_SECONDS) {
-    throw new UploadError(`Reference ads can be up to ${MAX_AD_SECONDS} seconds. This one is ${duration.toFixed(1)}.`, 422);
   }
 
   // phones often store video sideways with a rotation flag, so report the size you actually see
