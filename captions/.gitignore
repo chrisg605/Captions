@@ -40,5 +40,10 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
+# python and command-line output
+__pycache__/
+.venv/
+*.scenes/
+
 # uploaded reference ads
 /data/

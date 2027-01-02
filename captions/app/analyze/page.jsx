@@ -2,7 +2,9 @@
 
 import { Fragment, useActionState, useRef, useState } from "react";
 import Loading from "../loading";
-import Transcript, { useTranscript } from "./Transcript";
+import Scenes from "./Scenes";
+import Transcript from "./Transcript";
+import { useAdJob } from "./useAdJob";
 
 const fileSize = (bytes) =>
   bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
@@ -32,8 +34,10 @@ async function uploadAd(previous, formData) {
 
 function Preview({ ad }) {
   const [canPlay, setCanPlay] = useState(true);
-  const [transcript, retry] = useTranscript(ad.id);
+  const [transcript, retryTranscript] = useAdJob(`/api/ads/${ad.id}/transcript`);
+  const [scenes, retryScenes] = useAdJob(`/api/ads/${ad.id}/scenes`);
   const video = useRef(null);
+  const seek = (time) => (video.current.currentTime = time);
   const details = [
     ["Duration", ad.durationSec < 60 ? `${ad.durationSec.toFixed(1)} s` : `${Math.floor(ad.durationSec / 60)} min ${Math.round(ad.durationSec % 60)} s`],
     ["Resolution", `${ad.width} × ${ad.height}`],
@@ -67,7 +71,8 @@ function Preview({ ad }) {
           </Fragment>
         ))}
       </dl>
-      <Transcript adId={ad.id} transcript={transcript} onRetry={retry} onSeek={(time) => (video.current.currentTime = time)} />
+      <Scenes adId={ad.id} job={scenes} onRetry={retryScenes} onSeek={seek} />
+      <Transcript adId={ad.id} transcript={transcript} onRetry={retryTranscript} onSeek={seek} />
     </section>
   );
 }
@@ -79,7 +84,7 @@ export default function Analyze() {
   return (
     <>
       <h1 className="m-3 text-red-500 text-lg">CaptionX</h1>
-      <p className="m-3">Upload a reference ad as an MP4. It's transcribed automatically.</p>
+      <p className="m-3">Upload a reference ad as an MP4. It's split into scenes and transcribed automatically.</p>
       <p className="m-3"><a href="/" className="underline">Back to captions</a></p>
       <form action={formAction} className="my-[3vh] mx-[4vw] p-6 bg-zinc-200 flex flex-col items-center gap-3">
         <input

@@ -6,6 +6,7 @@ import { probeVideo, UploadError } from "./probe.mjs";
 export const adDir = (id) => path.join(process.env.DATA_DIR || "data", "ads", id);
 export const isAdId = (id) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
 export const sourcePath = (id) => path.join(adDir(id), "source.mp4");
+export const adExists = async (id) => isAdId(id) && Boolean(await stat(sourcePath(id)).catch(() => null));
 
 // streams the upload to disk under a new id (never the user's filename) and removes it if it isn't usable
 export async function createAd(name, body) {

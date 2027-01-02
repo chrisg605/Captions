@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import OpenAI from "openai";
 import { AudioError, extractAudio, findSpeech, loudness, RATE, wavClip } from "./audio.mjs";
+import { inParallel } from "./parallel.mjs";
 
 const round = (n) => Math.round(n * 1000) / 1000;
 
@@ -27,23 +28,6 @@ async function transcribeClip(client, wav, model) {
     words: result.words ?? null,
     language: result.languages?.[0]?.code ?? result.language ?? null,
   };
-}
-
-// runs a few calls at a time, and starts no new ones after a failure
-async function inParallel(count, limit, task) {
-  let next = 0;
-  let failure;
-  const worker = async () => {
-    while (next < count && !failure) {
-      try {
-        await task(next++);
-      } catch (err) {
-        failure ??= err;
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, count) }, worker));
-  if (failure) throw failure;
 }
 
 export async function transcribeMedia(input, { onProgress } = {}) {

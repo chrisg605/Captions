@@ -7,7 +7,7 @@ const run = promisify(execFile);
 export const RATE = 16000;
 const FRAME = 480; // samples in 30 ms
 // real media containers only, so a playlist dressed up as a video can't make FFmpeg open other files
-const FORMATS = "mov,mp4,m4a,matroska,webm,mp3,wav,w64,ogg,flac,aac,avi,mpegts,mpeg,flv,asf,aiff,amr,caf,ac3,eac3";
+export const FORMATS = "mov,mp4,m4a,matroska,webm,mp3,wav,w64,ogg,flac,aac,avi,mpegts,mpeg,flv,asf,aiff,amr,caf,ac3,eac3";
 
 export class AudioError extends Error {}
 
